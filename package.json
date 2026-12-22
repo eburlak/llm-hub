@@ -1,0 +1,23 @@
+{
+  "name": "llm-hub",
+  "version": "1.0.0",
+  "description": "Shared gateway in front of Ollama: per-service keys, priority queue, model residency, usage metrics",
+  "license": "ISC",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env index.ts",
+    "dev": "node --env-file-if-exists=.env --watch index.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "key": "node scripts/createKey.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "typescript": "^7.0.2"
+  }
+}

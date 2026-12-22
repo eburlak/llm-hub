@@ -1,0 +1,25 @@
+{
+    "models": {
+        "aliases": { "chat": "gemma4:latest" },
+        "pinned": ["gemma4:latest", "bge-m3:latest"],
+        "context": {}
+    },
+    "services": [
+        {
+            "name": "bot",
+            "keyHash": "<npm run key -- bot>",
+            "models": ["chat"],
+            "maxConcurrent": 1,
+            "maxPriority": "interactive",
+            "defaultPriority": "background"
+        },
+        {
+            "name": "rag",
+            "keyHash": "<npm run key -- rag>",
+            "models": ["chat", "bge-m3"],
+            "maxConcurrent": 2,
+            "maxPriority": "interactive",
+            "defaultPriority": "interactive"
+        }
+    ]
+}

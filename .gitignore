@@ -1,0 +1,15 @@
+node_modules
+.DS_Store
+
+# Owner's settings and service key hashes: examples are .env.example and hub.config.example.json.
+.env
+hub.config.json
+
+# Request logs, and with HUB_LOG_BODIES prompts and responses.
+hub.log
+logs
+
+# Tailscale node identity: whoever has it joins the tailnet as this hub.
+.hub
+
+.playwright-mcp

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to ~/Library/LaunchAgents/, replace /path/to/llm-hub and the node path (which node), then:
+     launchctl load ~/Library/LaunchAgents/io.llm-hub.plist -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.llm-hub</string>
+    <key>WorkingDirectory</key>
+    <string>/path/to/llm-hub</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/node</string>
+        <string>--env-file-if-exists=.env</string>
+        <string>index.ts</string>
+    </array>
+    <!-- launchd starts with a bare PATH; tailscale, tailscaled and ollama live in these directories. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/path/to/llm-hub/hub.log</string>
+    <key>StandardErrorPath</key>
+    <string>/path/to/llm-hub/hub.log</string>
+</dict>
+</plist>

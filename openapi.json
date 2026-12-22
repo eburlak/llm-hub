@@ -1,0 +1,2172 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "llm-hub",
+        "version": "1.0.0",
+        "description": "Доступ к языковым моделям через один адрес и один ключ. Хаб стоит перед Ollama: проверяет ключ, ставит запросы в общую очередь с приоритетами, держит нужные модели в памяти и считает расход по каждому клиенту.\n\n## Быстрый старт\n\n1. **Ключ.** Его выдаёт владелец хаба: `npm run key -- <имя-сервиса>`. Вид - `hub_...`. Ключ показывается один раз, храните его как пароль.\n2. **Адрес.** На машине хаба - `http://127.0.0.1:11500`, из сети Tailscale - `http://llm-hub:11500`.\n3. **Первый запрос:**\n\n```bash\ncurl http://llm-hub:11500/v1/chat/completions \\\n  -H \"Authorization: Bearer $HUB_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": \"chat\", \"messages\": [{\"role\": \"user\", \"content\": \"Привет!\"}]}'\n```\n\nЧтобы пробовать запросы прямо со страницы, вставьте ключ без слова Bearer в поле **Bearer Token** блока Authentication справа (в `/swagger` - кнопка **Authorize**), затем у запроса нажмите **Test**. Ключ остаётся только в вашем браузере.\n\n## Какой API выбрать\n\n| | OpenAI-совместимый `/v1` | Родной Ollama `/api` |\n|---|---|---|\n| Клиенты | OpenAI SDK на любом языке, LangChain, LibreChat, Open WebUI, Continue | ollama-js, ollama-python |\n| Подключение | `base_url = http://llm-hub:11500/v1`, `api_key = hub_...` | `host = http://llm-hub:11500`, заголовок `Authorization: Bearer hub_...` |\n| Поток | SSE (`data: ...`, в конце `data: [DONE]`) | NDJSON, строка на кусок |\n| Размер контекста | задаёт хаб | задаёт хаб, `options.num_ctx` клиента заменяется |\n| Когда брать | по умолчанию, особенно для новых клиентов | нужны `think`, `format` с JSON-схемой и другие возможности Ollama |\n\n## Модели\n\nСписок моделей, доступных вашему ключу, - `GET /v1/models` или `GET /api/tags`. Ключ видит только разрешённые ему модели.\n\n- **Псевдонимы** вроде `chat` ведут на модель, которую выбрал владелец хаба. Пишите псевдоним, если не важна конкретная модель: при её замене ваш код менять не придётся.\n- **Эмбеддинги** - только точным именем модели (`bge-m3`). Псевдоним отвечает 400: векторы разных моделей несовместимы, и тихая замена модели сломала бы ваш поиск.\n- **Думающие модели** (gemma4, qwen3, deepseek-r1) тратят часть `max_tokens` на рассуждения. При маленьком лимите ответ может прийти пустым. В `/api` рассуждения выключаются через `\"think\": false`.\n\n## Приоритет\n\nЗаголовок `X-Priority`:\n\n- `interactive` - человек ждёт ответа (чат, кнопка в интерфейсе). Обслуживается первым.\n- `background` - никто не ждёт (индексация, пакетная обработка, ночные задачи).\n\nБез заголовка действует приоритет по умолчанию вашего ключа. Выше потолка ключа приоритет не поднимается.\n\n## Ограничения и повторы\n\n- У ключа есть лимит одновременных запросов. Лишние ждут своей очереди, ошибкой это не считается.\n- Если очередь переполнена или слот не освободился вовремя, хаб ответит **503** с заголовком `Retry-After` - повторите через указанное число секунд. OpenAI SDK делает это сам.\n- По умолчанию тело запроса - до 32 МБ, ответ модели - до 10 минут.\n- Контекст модели и параметры её загрузки (`num_ctx`, `num_thread`, `num_gpu`, `num_batch`, `use_mmap` и похожие) задаёт хаб: иначе Ollama перезагружала бы модель для всех. Размер контекста - в `GET /api/show` или у владельца хаба.\n- Заголовок ответа `X-Hub-Queued-Ms` показывает, сколько запрос ждал в очереди.\n\n## Ошибки\n\nФормат ошибки совпадает с API, к которому вы обращались, поэтому SDK разбирает её сам:\n\n- `/v1` - `{\"error\": {\"message\": \"...\", \"type\": \"...\", \"code\": null}}`;\n- `/api` - `{\"error\": \"...\"}`.\n\n| Код | Причина | Что делать |\n|---|---|---|\n| 400 | неверное тело, нет `model`, псевдоним в эмбеддингах | исправить запрос |\n| 401 | нет ключа или он неверный | проверить ключ |\n| 403 | модель не разрешена ключу | выбрать модель из `/v1/models` или попросить доступ |\n| 404 | нет такого пути или модели | проверить путь и имя модели |\n| 413 | тело больше 32 МБ | разбить на части |\n| 502 | модель временно недоступна | повторить позже |\n| 503 | хаб занят | повторить через `Retry-After` |\n| 504 | ответ не уложился во время | сократить запрос или `max_tokens` |\n"
+    },
+    "servers": [
+        {
+            "url": "/",
+            "description": "этот хаб"
+        }
+    ],
+    "tags": [
+        {
+            "name": "OpenAI",
+            "description": "OpenAI-совместимый API. base_url для SDK - `<адрес хаба>/v1`, api_key - ключ хаба."
+        },
+        {
+            "name": "Ollama",
+            "description": "Родной API Ollama. Запросы к модели занимают слот в очереди хаба."
+        },
+        {
+            "name": "Hub",
+            "description": "Состояние и учёт самого хаба."
+        }
+    ],
+    "security": [
+        {
+            "hubKey": []
+        }
+    ],
+    "paths": {
+        "/v1/chat/completions": {
+            "post": {
+                "tags": [
+                    "OpenAI"
+                ],
+                "summary": "Chat Completions",
+                "description": "Занимает слот. `\"stream\": true` - поток SSE (`data: {...}`, в конце `data: [DONE]`). Хаб всегда запрашивает у Ollama счётчик токенов (`stream_options.include_usage`) и вырезает этот кусок из потока, если клиент сам его не просил. `num_ctx` здесь не передаётся: контекст задаёт `OLLAMA_CONTEXT_LENGTH`.",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Priority"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OpenAiChatRequest"
+                            },
+                            "examples": {
+                                "simple": {
+                                    "summary": "Простой вопрос",
+                                    "value": {
+                                        "model": "chat",
+                                        "messages": [
+                                            {
+                                                "role": "user",
+                                                "content": "Привет!"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "stream": {
+                                    "summary": "Поток",
+                                    "value": {
+                                        "model": "chat",
+                                        "stream": true,
+                                        "messages": [
+                                            {
+                                                "role": "system",
+                                                "content": "Отвечай кратко."
+                                            },
+                                            {
+                                                "role": "user",
+                                                "content": "Что такое RAG?"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "json": {
+                                    "summary": "Ответ по JSON-схеме",
+                                    "value": {
+                                        "model": "chat",
+                                        "messages": [
+                                            {
+                                                "role": "user",
+                                                "content": "Столица Франции?"
+                                            }
+                                        ],
+                                        "response_format": {
+                                            "type": "json_schema",
+                                            "json_schema": {
+                                                "name": "answer",
+                                                "schema": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "city": {
+                                                            "type": "string"
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "city"
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Ответ целиком или поток",
+                        "headers": {
+                            "X-Hub-Queued-Ms": {
+                                "$ref": "#/components/headers/QueuedMs"
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenAiChatCompletion"
+                                },
+                                "example": {
+                                    "id": "chatcmpl-GAMBFYRMDRZNWZWYCSWU4ZZYVW",
+                                    "object": "chat.completion",
+                                    "created": 1797859216,
+                                    "model": "gemma4:latest",
+                                    "choices": [
+                                        {
+                                            "index": 0,
+                                            "message": {
+                                                "role": "assistant",
+                                                "content": "Привет! Чем могу помочь?"
+                                            },
+                                            "finish_reason": "stop"
+                                        }
+                                    ],
+                                    "usage": {
+                                        "prompt_tokens": 12,
+                                        "completion_tokens": 8,
+                                        "total_tokens": 20
+                                    }
+                                }
+                            },
+                            "text/event-stream": {
+                                "schema": {
+                                    "type": "string",
+                                    "description": "События `data: <chat.completion.chunk>`, последнее `data: [DONE]`"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OpenAiBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OpenAiUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OpenAiForbidden"
+                    },
+                    "413": {
+                        "$ref": "#/components/responses/OpenAiTooLarge"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OpenAiUnreachable"
+                    },
+                    "503": {
+                        "$ref": "#/components/responses/OpenAiBusy"
+                    },
+                    "504": {
+                        "$ref": "#/components/responses/OpenAiTimeout"
+                    }
+                },
+                "x-codeSamples": [
+                    {
+                        "lang": "Python",
+                        "label": "OpenAI SDK",
+                        "source": "from openai import OpenAI\n\nclient = OpenAI(base_url=\"http://llm-hub:11500/v1\", api_key=\"hub_...\")\n\nreply = client.chat.completions.create(\n    model=\"chat\",\n    messages=[{\"role\": \"user\", \"content\": \"Привет!\"}],\n)\nprint(reply.choices[0].message.content)\n\n# поток\nstream = client.chat.completions.create(\n    model=\"chat\",\n    messages=[{\"role\": \"user\", \"content\": \"Расскажи короткую историю\"}],\n    stream=True,\n)\nfor chunk in stream:\n    print(chunk.choices[0].delta.content or \"\", end=\"\")"
+                    },
+                    {
+                        "lang": "JavaScript",
+                        "label": "OpenAI SDK",
+                        "source": "import OpenAI from 'openai';\n\nconst client = new OpenAI({ baseURL: 'http://llm-hub:11500/v1', apiKey: process.env.HUB_KEY });\n\nconst stream = await client.chat.completions.create({\n    model: 'chat',\n    messages: [{ role: 'user', content: 'Привет!' }],\n    stream: true,\n});\nfor await (const chunk of stream) {\n    process.stdout.write(chunk.choices[0]?.delta?.content ?? '');\n}"
+                    },
+                    {
+                        "lang": "Shell",
+                        "label": "curl, поток",
+                        "source": "curl -N http://llm-hub:11500/v1/chat/completions \\\n  -H \"Authorization: Bearer $HUB_KEY\" \\\n  -H \"X-Priority: interactive\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": \"chat\", \"stream\": true, \"messages\": [{\"role\": \"user\", \"content\": \"Привет!\"}]}'"
+                    }
+                ]
+            }
+        },
+        "/v1/completions": {
+            "post": {
+                "tags": [
+                    "OpenAI"
+                ],
+                "summary": "Completions (устаревший формат OpenAI)",
+                "description": "Занимает слот. Продолжение текста по промпту.",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Priority"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OpenAiCompletionRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Ответ целиком или поток",
+                        "headers": {
+                            "X-Hub-Queued-Ms": {
+                                "$ref": "#/components/headers/QueuedMs"
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenAiCompletion"
+                                }
+                            },
+                            "text/event-stream": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OpenAiBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OpenAiUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OpenAiForbidden"
+                    },
+                    "413": {
+                        "$ref": "#/components/responses/OpenAiTooLarge"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OpenAiUnreachable"
+                    },
+                    "503": {
+                        "$ref": "#/components/responses/OpenAiBusy"
+                    },
+                    "504": {
+                        "$ref": "#/components/responses/OpenAiTimeout"
+                    }
+                }
+            }
+        },
+        "/v1/embeddings": {
+            "post": {
+                "tags": [
+                    "OpenAI"
+                ],
+                "summary": "Embeddings",
+                "description": "Занимает слот. Модель - только точным именем, псевдоним отвечает 400.",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Priority"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OpenAiEmbeddingRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Векторы",
+                        "headers": {
+                            "X-Hub-Queued-Ms": {
+                                "$ref": "#/components/headers/QueuedMs"
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenAiEmbeddingList"
+                                },
+                                "example": {
+                                    "object": "list",
+                                    "model": "bge-m3:latest",
+                                    "data": [
+                                        {
+                                            "object": "embedding",
+                                            "index": 0,
+                                            "embedding": [
+                                                -0.0536,
+                                                0.0051,
+                                                -0.0317
+                                            ]
+                                        }
+                                    ],
+                                    "usage": {
+                                        "prompt_tokens": 3,
+                                        "total_tokens": 3
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OpenAiBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OpenAiUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OpenAiForbidden"
+                    },
+                    "413": {
+                        "$ref": "#/components/responses/OpenAiTooLarge"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OpenAiUnreachable"
+                    },
+                    "503": {
+                        "$ref": "#/components/responses/OpenAiBusy"
+                    },
+                    "504": {
+                        "$ref": "#/components/responses/OpenAiTimeout"
+                    }
+                },
+                "x-codeSamples": [
+                    {
+                        "lang": "Python",
+                        "label": "OpenAI SDK",
+                        "source": "from openai import OpenAI\n\nclient = OpenAI(base_url=\"http://llm-hub:11500/v1\", api_key=\"hub_...\", default_headers={\"X-Priority\": \"background\"})\n\nresult = client.embeddings.create(model=\"bge-m3\", input=[\"первый текст\", \"второй текст\"])\nvectors = [item.embedding for item in result.data]"
+                    },
+                    {
+                        "lang": "JavaScript",
+                        "label": "OpenAI SDK",
+                        "source": "import OpenAI from 'openai';\n\nconst client = new OpenAI({ baseURL: 'http://llm-hub:11500/v1', apiKey: process.env.HUB_KEY });\nconst result = await client.embeddings.create({ model: 'bge-m3', input: ['первый текст', 'второй текст'] });\nconst vectors = result.data.map((item) => item.embedding);"
+                    }
+                ]
+            }
+        },
+        "/v1/models": {
+            "get": {
+                "tags": [
+                    "OpenAI"
+                ],
+                "summary": "Модели, доступные ключу",
+                "description": "То же, что `/api/tags`, в формате OpenAI.",
+                "responses": {
+                    "200": {
+                        "description": "Список моделей",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenAiModelList"
+                                },
+                                "example": {
+                                    "object": "list",
+                                    "data": [
+                                        {
+                                            "id": "gemma4:latest",
+                                            "object": "model",
+                                            "created": 1789912074,
+                                            "owned_by": "library"
+                                        },
+                                        {
+                                            "id": "chat",
+                                            "object": "model",
+                                            "created": 1789912074,
+                                            "owned_by": "library"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OpenAiUnauthorized"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OpenAiUnreachable"
+                    }
+                },
+                "x-codeSamples": [
+                    {
+                        "lang": "Python",
+                        "label": "OpenAI SDK",
+                        "source": "from openai import OpenAI\n\nclient = OpenAI(base_url=\"http://llm-hub:11500/v1\", api_key=\"hub_...\")\nprint([model.id for model in client.models.list()])"
+                    }
+                ]
+            }
+        },
+        "/v1/models/{id}": {
+            "get": {
+                "tags": [
+                    "OpenAI"
+                ],
+                "summary": "Одна модель",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        },
+                        "examples": {
+                            "alias": {
+                                "value": "chat"
+                            },
+                            "model": {
+                                "value": "gemma4:latest"
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Модель",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenAiModel"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OpenAiUnauthorized"
+                    },
+                    "404": {
+                        "description": "Модели нет или она не разрешена ключу",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpenAiError"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OpenAiUnreachable"
+                    }
+                }
+            }
+        },
+        "/api/chat": {
+            "post": {
+                "tags": [
+                    "Ollama"
+                ],
+                "summary": "Ответ модели в диалоге",
+                "description": "Занимает слот. `\"stream\": true` (по умолчанию у Ollama) - ответ строками NDJSON по мере генерации, последняя строка с `done: true` и счётчиками токенов.",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Priority"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OllamaChatRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Ответ целиком или поток",
+                        "headers": {
+                            "X-Hub-Queued-Ms": {
+                                "$ref": "#/components/headers/QueuedMs"
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaChatChunk"
+                                },
+                                "example": {
+                                    "model": "gemma4:latest",
+                                    "created_at": "2026-12-21T11:39:21.566Z",
+                                    "message": {
+                                        "role": "assistant",
+                                        "content": "OK"
+                                    },
+                                    "done": true,
+                                    "done_reason": "stop",
+                                    "total_duration": 2701833000,
+                                    "load_duration": 2609498167,
+                                    "prompt_eval_count": 11,
+                                    "eval_count": 2
+                                }
+                            },
+                            "application/x-ndjson": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaChatChunk"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OllamaBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OllamaForbidden"
+                    },
+                    "413": {
+                        "$ref": "#/components/responses/OllamaTooLarge"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OllamaUnreachable"
+                    },
+                    "503": {
+                        "$ref": "#/components/responses/OllamaBusy"
+                    },
+                    "504": {
+                        "$ref": "#/components/responses/OllamaTimeout"
+                    }
+                },
+                "x-codeSamples": [
+                    {
+                        "lang": "Python",
+                        "label": "ollama-python",
+                        "source": "from ollama import Client\n\nclient = Client(host=\"http://llm-hub:11500\", headers={\"Authorization\": \"Bearer hub_...\", \"X-Priority\": \"interactive\"})\n\nfor part in client.chat(model=\"chat\", messages=[{\"role\": \"user\", \"content\": \"Привет!\"}], stream=True, think=False):\n    print(part.message.content, end=\"\")"
+                    },
+                    {
+                        "lang": "JavaScript",
+                        "label": "ollama-js",
+                        "source": "import { Ollama } from 'ollama';\n\nconst ollama = new Ollama({\n    host: 'http://llm-hub:11500',\n    headers: { Authorization: `Bearer ${process.env.HUB_KEY}`, 'X-Priority': 'interactive' },\n});\n\nconst reply = await ollama.chat({\n    model: 'chat',\n    think: false,\n    format: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },\n    messages: [{ role: 'user', content: 'Столица Франции? Ответь JSON.' }],\n});\nconsole.log(JSON.parse(reply.message.content).answer);"
+                    }
+                ]
+            }
+        },
+        "/api/generate": {
+            "post": {
+                "tags": [
+                    "Ollama"
+                ],
+                "summary": "Продолжение текста по промпту",
+                "description": "Занимает слот. Поток - как у `/api/chat`, текст в поле `response`.",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Priority"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OllamaGenerateRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Ответ целиком или поток",
+                        "headers": {
+                            "X-Hub-Queued-Ms": {
+                                "$ref": "#/components/headers/QueuedMs"
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaGenerateChunk"
+                                }
+                            },
+                            "application/x-ndjson": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaGenerateChunk"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OllamaBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OllamaForbidden"
+                    },
+                    "413": {
+                        "$ref": "#/components/responses/OllamaTooLarge"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OllamaUnreachable"
+                    },
+                    "503": {
+                        "$ref": "#/components/responses/OllamaBusy"
+                    },
+                    "504": {
+                        "$ref": "#/components/responses/OllamaTimeout"
+                    }
+                }
+            }
+        },
+        "/api/embed": {
+            "post": {
+                "tags": [
+                    "Ollama"
+                ],
+                "summary": "Эмбеддинги",
+                "description": "Занимает слот. Модель - только точным именем: псевдоним отвечает 400, потому что смена модели за псевдонимом испортила бы сохранённые векторы.",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Priority"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OllamaEmbedRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Векторы",
+                        "headers": {
+                            "X-Hub-Queued-Ms": {
+                                "$ref": "#/components/headers/QueuedMs"
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaEmbedResponse"
+                                },
+                                "example": {
+                                    "model": "bge-m3:latest",
+                                    "embeddings": [
+                                        [
+                                            -0.0319,
+                                            0.0231,
+                                            -0.0418
+                                        ]
+                                    ],
+                                    "prompt_eval_count": 3
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OllamaBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OllamaForbidden"
+                    },
+                    "413": {
+                        "$ref": "#/components/responses/OllamaTooLarge"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OllamaUnreachable"
+                    },
+                    "503": {
+                        "$ref": "#/components/responses/OllamaBusy"
+                    },
+                    "504": {
+                        "$ref": "#/components/responses/OllamaTimeout"
+                    }
+                },
+                "x-codeSamples": [
+                    {
+                        "lang": "Python",
+                        "label": "ollama-python",
+                        "source": "from ollama import Client\n\nclient = Client(host=\"http://llm-hub:11500\", headers={\"Authorization\": \"Bearer hub_...\", \"X-Priority\": \"background\"})\nvectors = client.embed(model=\"bge-m3\", input=[\"первый текст\", \"второй текст\"]).embeddings"
+                    },
+                    {
+                        "lang": "JavaScript",
+                        "label": "ollama-js",
+                        "source": "import { Ollama } from 'ollama';\n\nconst ollama = new Ollama({ host: 'http://llm-hub:11500', headers: { Authorization: `Bearer ${process.env.HUB_KEY}` } });\nconst { embeddings } = await ollama.embed({ model: 'bge-m3', input: ['первый текст', 'второй текст'] });"
+                    }
+                ]
+            }
+        },
+        "/api/tags": {
+            "get": {
+                "tags": [
+                    "Ollama"
+                ],
+                "summary": "Модели, доступные ключу",
+                "description": "Только модели, разрешённые ключу, плюс его псевдонимы. Псевдоним выглядит как отдельная модель с размером, digest и данными настоящей. Слот не занимает.",
+                "responses": {
+                    "200": {
+                        "description": "Список моделей",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaTags"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OllamaUnreachable"
+                    }
+                },
+                "x-codeSamples": [
+                    {
+                        "lang": "Python",
+                        "label": "ollama-python",
+                        "source": "from ollama import Client\n\nclient = Client(host=\"http://llm-hub:11500\", headers={\"Authorization\": \"Bearer hub_...\"})\nprint([model.model for model in client.list().models])"
+                    }
+                ]
+            }
+        },
+        "/api/show": {
+            "post": {
+                "tags": [
+                    "Ollama"
+                ],
+                "summary": "Данные модели",
+                "description": "Возможности (`capabilities`), шаблон, параметры. Псевдоним раскрывается, доступ проверяется. Слот не занимает.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OllamaShowRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Данные модели",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OllamaShowResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "$ref": "#/components/responses/OllamaBadRequest"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/OllamaForbidden"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OllamaUnreachable"
+                    }
+                }
+            }
+        },
+        "/api/version": {
+            "get": {
+                "tags": [
+                    "Ollama"
+                ],
+                "summary": "Версия Ollama",
+                "responses": {
+                    "200": {
+                        "description": "Версия",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "version": {
+                                            "type": "string",
+                                            "examples": [
+                                                "0.40.23"
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    },
+                    "502": {
+                        "$ref": "#/components/responses/OllamaUnreachable"
+                    }
+                }
+            }
+        },
+        "/metrics": {
+            "get": {
+                "tags": [
+                    "Hub"
+                ],
+                "summary": "Очередь и учёт по сервисам",
+                "description": "Счётчики живут в памяти с момента старта хаба.",
+                "responses": {
+                    "200": {
+                        "description": "Состояние",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Metrics"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/OllamaUnauthorized"
+                    }
+                }
+            }
+        },
+        "/healthz": {
+            "get": {
+                "tags": [
+                    "Hub"
+                ],
+                "summary": "Хаб жив",
+                "security": [],
+                "responses": {
+                    "200": {
+                        "description": "Процесс отвечает",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Health"
+                                },
+                                "example": {
+                                    "status": "ok",
+                                    "active": 1,
+                                    "queued": 0,
+                                    "capacity": 2
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/readyz": {
+            "get": {
+                "tags": [
+                    "Hub"
+                ],
+                "summary": "Хаб готов обслуживать",
+                "description": "Опрашивает хосты Ollama. Готов, если хотя бы один хост отвечает и на нём есть все модели из конфига.",
+                "security": [],
+                "responses": {
+                    "200": {
+                        "description": "Готов",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Readiness"
+                                },
+                                "example": {
+                                    "ready": true,
+                                    "hosts": [
+                                        {
+                                            "host": "http://127.0.0.1:11434",
+                                            "isReachable": true,
+                                            "missing": []
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Не готов: Ollama не отвечает или модели ещё качаются",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Readiness"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "hubKey": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Ключ сервиса `hub_...` из `npm run key -- <сервис>`. Для SDK OpenAI это `api_key`."
+            }
+        },
+        "parameters": {
+            "Priority": {
+                "name": "X-Priority",
+                "in": "header",
+                "required": false,
+                "description": "`interactive` - человек ждёт ответа, идёт раньше; `background` - пакетная работа. Без заголовка - `defaultPriority` ключа. Выше `maxPriority` ключа не поднимается.",
+                "schema": {
+                    "type": "string",
+                    "enum": [
+                        "interactive",
+                        "background"
+                    ]
+                }
+            }
+        },
+        "headers": {
+            "QueuedMs": {
+                "description": "Сколько миллисекунд запрос ждал слот",
+                "schema": {
+                    "type": "integer"
+                }
+            },
+            "RetryAfter": {
+                "description": "Через сколько секунд повторить",
+                "schema": {
+                    "type": "integer"
+                }
+            }
+        },
+        "responses": {
+            "OllamaBadRequest": {
+                "description": "Тело не JSON, нет `model`, псевдоним в эмбеддингах",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OllamaUnauthorized": {
+                "description": "Нет ключа или он неизвестен",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OllamaForbidden": {
+                "description": "Модель не разрешена ключу",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OllamaTooLarge": {
+                "description": "Тело больше HUB_MAX_BODY_BYTES",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OllamaUnreachable": {
+                "description": "Ollama недоступна",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OllamaBusy": {
+                "description": "Очередь полна или слот не освободился вовремя",
+                "headers": {
+                    "Retry-After": {
+                        "$ref": "#/components/headers/RetryAfter"
+                    }
+                },
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OllamaTimeout": {
+                "description": "Ollama не уложилась в HUB_REQUEST_TIMEOUT_MS",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OllamaError"
+                        }
+                    }
+                }
+            },
+            "OpenAiBadRequest": {
+                "description": "Тело не JSON, нет `model`, псевдоним в эмбеддингах",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            },
+            "OpenAiUnauthorized": {
+                "description": "Нет ключа или он неизвестен",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            },
+            "OpenAiForbidden": {
+                "description": "Модель не разрешена ключу",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            },
+            "OpenAiTooLarge": {
+                "description": "Тело больше HUB_MAX_BODY_BYTES",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            },
+            "OpenAiUnreachable": {
+                "description": "Ollama недоступна",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            },
+            "OpenAiBusy": {
+                "description": "Очередь полна или слот не освободился вовремя; SDK OpenAI повторяет сам",
+                "headers": {
+                    "Retry-After": {
+                        "$ref": "#/components/headers/RetryAfter"
+                    }
+                },
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            },
+            "OpenAiTimeout": {
+                "description": "Ollama не уложилась в HUB_REQUEST_TIMEOUT_MS",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/OpenAiError"
+                        }
+                    }
+                }
+            }
+        },
+        "schemas": {
+            "OllamaError": {
+                "type": "object",
+                "required": [
+                    "error"
+                ],
+                "properties": {
+                    "error": {
+                        "type": "string",
+                        "examples": [
+                            "model qwen3:8b is not allowed for bot"
+                        ]
+                    }
+                }
+            },
+            "OpenAiError": {
+                "type": "object",
+                "required": [
+                    "error"
+                ],
+                "properties": {
+                    "error": {
+                        "type": "object",
+                        "properties": {
+                            "message": {
+                                "type": "string",
+                                "examples": [
+                                    "missing or unknown hub key"
+                                ]
+                            },
+                            "type": {
+                                "type": "string",
+                                "enum": [
+                                    "invalid_request_error",
+                                    "authentication_error",
+                                    "permission_error",
+                                    "not_found_error",
+                                    "server_error"
+                                ]
+                            },
+                            "code": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    }
+                }
+            },
+            "ModelName": {
+                "type": "string",
+                "description": "Точное имя модели (`gemma4:latest`, `bge-m3`) или псевдоним из конфига хаба (`chat`).",
+                "examples": [
+                    "chat"
+                ]
+            },
+            "OllamaOptions": {
+                "type": "object",
+                "description": "Параметры генерации Ollama. Параметры загрузки модели (`num_ctx`, `num_thread`, `num_gpu`, `num_batch`, `use_mmap`, `use_mlock` и похожие) хаб убирает и ставит свой контекст: другой `num_ctx` заставил бы Ollama перезагрузить модель.",
+                "additionalProperties": true,
+                "properties": {
+                    "temperature": {
+                        "type": "number"
+                    },
+                    "num_ctx": {
+                        "type": "integer",
+                        "description": "Игнорируется: контекст модели задаёт хаб"
+                    },
+                    "num_predict": {
+                        "type": "integer",
+                        "description": "Сколько токенов сгенерировать"
+                    },
+                    "top_p": {
+                        "type": "number"
+                    },
+                    "seed": {
+                        "type": "integer"
+                    },
+                    "stop": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "KeepAlive": {
+                "description": "Игнорируется: хаб ставит свой (`-1` для закреплённых моделей, иначе HUB_KEEP_ALIVE).",
+                "oneOf": [
+                    {
+                        "type": "string"
+                    },
+                    {
+                        "type": "number"
+                    }
+                ]
+            },
+            "OllamaMessage": {
+                "type": "object",
+                "required": [
+                    "role",
+                    "content"
+                ],
+                "properties": {
+                    "role": {
+                        "type": "string",
+                        "enum": [
+                            "system",
+                            "user",
+                            "assistant",
+                            "tool"
+                        ]
+                    },
+                    "content": {
+                        "type": "string"
+                    },
+                    "thinking": {
+                        "type": "string",
+                        "description": "Рассуждения думающей модели"
+                    },
+                    "images": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "description": "base64"
+                        }
+                    },
+                    "tool_calls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "tool_name": {
+                        "type": "string"
+                    }
+                }
+            },
+            "OllamaChatRequest": {
+                "type": "object",
+                "required": [
+                    "model",
+                    "messages"
+                ],
+                "properties": {
+                    "model": {
+                        "$ref": "#/components/schemas/ModelName"
+                    },
+                    "messages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OllamaMessage"
+                        }
+                    },
+                    "stream": {
+                        "type": "boolean",
+                        "default": true
+                    },
+                    "format": {
+                        "description": "`json` или JSON-схема ответа",
+                        "oneOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "json"
+                                ]
+                            },
+                            {
+                                "type": "object"
+                            }
+                        ]
+                    },
+                    "tools": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "think": {
+                        "description": "Включить рассуждения думающей модели",
+                        "oneOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "string"
+                            }
+                        ]
+                    },
+                    "options": {
+                        "$ref": "#/components/schemas/OllamaOptions"
+                    },
+                    "keep_alive": {
+                        "$ref": "#/components/schemas/KeepAlive"
+                    }
+                },
+                "examples": [
+                    {
+                        "model": "chat",
+                        "stream": false,
+                        "think": false,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": "Скажи OK"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "OllamaCounters": {
+                "type": "object",
+                "properties": {
+                    "done": {
+                        "type": "boolean"
+                    },
+                    "done_reason": {
+                        "type": "string"
+                    },
+                    "total_duration": {
+                        "type": "integer",
+                        "description": "наносекунды"
+                    },
+                    "load_duration": {
+                        "type": "integer",
+                        "description": "наносекунды загрузки модели в память"
+                    },
+                    "prompt_eval_count": {
+                        "type": "integer",
+                        "description": "токены на входе"
+                    },
+                    "eval_count": {
+                        "type": "integer",
+                        "description": "токены на выходе"
+                    }
+                }
+            },
+            "OllamaChatChunk": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/OllamaCounters"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "model": {
+                                "type": "string"
+                            },
+                            "created_at": {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            "message": {
+                                "$ref": "#/components/schemas/OllamaMessage"
+                            }
+                        }
+                    }
+                ]
+            },
+            "OllamaGenerateRequest": {
+                "type": "object",
+                "required": [
+                    "model"
+                ],
+                "properties": {
+                    "model": {
+                        "$ref": "#/components/schemas/ModelName"
+                    },
+                    "prompt": {
+                        "type": "string"
+                    },
+                    "system": {
+                        "type": "string"
+                    },
+                    "stream": {
+                        "type": "boolean",
+                        "default": true
+                    },
+                    "format": {
+                        "oneOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "json"
+                                ]
+                            },
+                            {
+                                "type": "object"
+                            }
+                        ]
+                    },
+                    "think": {
+                        "oneOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "string"
+                            }
+                        ]
+                    },
+                    "images": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "options": {
+                        "$ref": "#/components/schemas/OllamaOptions"
+                    },
+                    "keep_alive": {
+                        "$ref": "#/components/schemas/KeepAlive"
+                    }
+                }
+            },
+            "OllamaGenerateChunk": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/OllamaCounters"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "model": {
+                                "type": "string"
+                            },
+                            "created_at": {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            "response": {
+                                "type": "string"
+                            },
+                            "thinking": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                ]
+            },
+            "OllamaEmbedRequest": {
+                "type": "object",
+                "required": [
+                    "model",
+                    "input"
+                ],
+                "properties": {
+                    "model": {
+                        "type": "string",
+                        "description": "Только точное имя",
+                        "examples": [
+                            "bge-m3"
+                        ]
+                    },
+                    "input": {
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        ]
+                    },
+                    "truncate": {
+                        "type": "boolean",
+                        "default": true
+                    },
+                    "dimensions": {
+                        "type": "integer"
+                    },
+                    "keep_alive": {
+                        "$ref": "#/components/schemas/KeepAlive"
+                    }
+                },
+                "examples": [
+                    {
+                        "model": "bge-m3",
+                        "input": [
+                            "первый текст",
+                            "второй текст"
+                        ]
+                    }
+                ]
+            },
+            "OllamaEmbedResponse": {
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "type": "string"
+                    },
+                    "embeddings": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "number"
+                            }
+                        }
+                    },
+                    "prompt_eval_count": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "OllamaModel": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "examples": [
+                            "gemma4:latest"
+                        ]
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "modified_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "size": {
+                        "type": "integer",
+                        "description": "байты"
+                    },
+                    "digest": {
+                        "type": "string"
+                    },
+                    "details": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                }
+            },
+            "OllamaTags": {
+                "type": "object",
+                "properties": {
+                    "models": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OllamaModel"
+                        }
+                    }
+                }
+            },
+            "OllamaShowRequest": {
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "$ref": "#/components/schemas/ModelName"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Старое имя поля `model`"
+                    },
+                    "verbose": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "OllamaShowResponse": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                    "capabilities": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "examples": [
+                            [
+                                "completion",
+                                "tools",
+                                "vision"
+                            ]
+                        ]
+                    },
+                    "details": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "template": {
+                        "type": "string"
+                    },
+                    "parameters": {
+                        "type": "string"
+                    }
+                }
+            },
+            "OpenAiMessage": {
+                "type": "object",
+                "required": [
+                    "role"
+                ],
+                "properties": {
+                    "role": {
+                        "type": "string",
+                        "enum": [
+                            "system",
+                            "developer",
+                            "user",
+                            "assistant",
+                            "tool"
+                        ]
+                    },
+                    "content": {
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "array",
+                                "items": {
+                                    "type": "object"
+                                }
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "tool_calls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "tool_call_id": {
+                        "type": "string"
+                    },
+                    "reasoning": {
+                        "type": "string",
+                        "description": "Рассуждения думающей модели в ответе"
+                    }
+                }
+            },
+            "OpenAiUsage": {
+                "type": "object",
+                "properties": {
+                    "prompt_tokens": {
+                        "type": "integer"
+                    },
+                    "completion_tokens": {
+                        "type": "integer"
+                    },
+                    "total_tokens": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "OpenAiChatRequest": {
+                "type": "object",
+                "required": [
+                    "model",
+                    "messages"
+                ],
+                "properties": {
+                    "model": {
+                        "$ref": "#/components/schemas/ModelName"
+                    },
+                    "messages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OpenAiMessage"
+                        }
+                    },
+                    "stream": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "stream_options": {
+                        "type": "object",
+                        "properties": {
+                            "include_usage": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "max_tokens": {
+                        "type": "integer",
+                        "description": "У думающих моделей часть уходит на рассуждения"
+                    },
+                    "temperature": {
+                        "type": "number"
+                    },
+                    "top_p": {
+                        "type": "number"
+                    },
+                    "seed": {
+                        "type": "integer"
+                    },
+                    "stop": {
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        ]
+                    },
+                    "tools": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "tool_choice": {
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "object"
+                            }
+                        ]
+                    },
+                    "response_format": {
+                        "type": "object",
+                        "description": "`{\"type\": \"json_object\"}` или `{\"type\": \"json_schema\", \"json_schema\": {...}}`"
+                    },
+                    "reasoning_effort": {
+                        "type": "string",
+                        "description": "Глубина рассуждений думающей модели, если Ollama её поддерживает"
+                    },
+                    "keep_alive": {
+                        "$ref": "#/components/schemas/KeepAlive"
+                    }
+                },
+                "examples": [
+                    {
+                        "model": "chat",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": "Скажи OK"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "OpenAiChatCompletion": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "object": {
+                        "type": "string",
+                        "const": "chat.completion"
+                    },
+                    "created": {
+                        "type": "integer"
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "choices": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "index": {
+                                    "type": "integer"
+                                },
+                                "message": {
+                                    "$ref": "#/components/schemas/OpenAiMessage"
+                                },
+                                "finish_reason": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ],
+                                    "examples": [
+                                        "stop",
+                                        "length",
+                                        "tool_calls"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "usage": {
+                        "$ref": "#/components/schemas/OpenAiUsage"
+                    }
+                }
+            },
+            "OpenAiCompletionRequest": {
+                "type": "object",
+                "required": [
+                    "model",
+                    "prompt"
+                ],
+                "properties": {
+                    "model": {
+                        "$ref": "#/components/schemas/ModelName"
+                    },
+                    "prompt": {
+                        "type": "string"
+                    },
+                    "suffix": {
+                        "type": "string"
+                    },
+                    "stream": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "max_tokens": {
+                        "type": "integer"
+                    },
+                    "temperature": {
+                        "type": "number"
+                    },
+                    "stop": {
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        ]
+                    },
+                    "keep_alive": {
+                        "$ref": "#/components/schemas/KeepAlive"
+                    }
+                }
+            },
+            "OpenAiCompletion": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "object": {
+                        "type": "string",
+                        "const": "text_completion"
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "choices": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "index": {
+                                    "type": "integer"
+                                },
+                                "text": {
+                                    "type": "string"
+                                },
+                                "finish_reason": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "usage": {
+                        "$ref": "#/components/schemas/OpenAiUsage"
+                    }
+                }
+            },
+            "OpenAiEmbeddingRequest": {
+                "type": "object",
+                "required": [
+                    "model",
+                    "input"
+                ],
+                "properties": {
+                    "model": {
+                        "type": "string",
+                        "description": "Только точное имя",
+                        "examples": [
+                            "bge-m3"
+                        ]
+                    },
+                    "input": {
+                        "oneOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        ]
+                    },
+                    "dimensions": {
+                        "type": "integer"
+                    },
+                    "encoding_format": {
+                        "type": "string",
+                        "enum": [
+                            "float",
+                            "base64"
+                        ]
+                    },
+                    "keep_alive": {
+                        "$ref": "#/components/schemas/KeepAlive"
+                    }
+                },
+                "examples": [
+                    {
+                        "model": "bge-m3",
+                        "input": "привет"
+                    }
+                ]
+            },
+            "OpenAiEmbeddingList": {
+                "type": "object",
+                "properties": {
+                    "object": {
+                        "type": "string",
+                        "const": "list"
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "data": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "object": {
+                                    "type": "string",
+                                    "const": "embedding"
+                                },
+                                "index": {
+                                    "type": "integer"
+                                },
+                                "embedding": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "number"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "usage": {
+                        "type": "object",
+                        "properties": {
+                            "prompt_tokens": {
+                                "type": "integer"
+                            },
+                            "total_tokens": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                }
+            },
+            "OpenAiModel": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "examples": [
+                            "chat"
+                        ]
+                    },
+                    "object": {
+                        "type": "string",
+                        "const": "model"
+                    },
+                    "created": {
+                        "type": "integer"
+                    },
+                    "owned_by": {
+                        "type": "string"
+                    }
+                }
+            },
+            "OpenAiModelList": {
+                "type": "object",
+                "properties": {
+                    "object": {
+                        "type": "string",
+                        "const": "list"
+                    },
+                    "data": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OpenAiModel"
+                        }
+                    }
+                }
+            },
+            "Health": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "const": "ok"
+                    },
+                    "active": {
+                        "type": "integer",
+                        "description": "занятых слотов"
+                    },
+                    "queued": {
+                        "type": "integer",
+                        "description": "запросов в очереди"
+                    },
+                    "capacity": {
+                        "type": "integer",
+                        "description": "слотов на одну модель по всем хостам"
+                    }
+                }
+            },
+            "Readiness": {
+                "type": "object",
+                "properties": {
+                    "ready": {
+                        "type": "boolean"
+                    },
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "host": {
+                                    "type": "string"
+                                },
+                                "isReachable": {
+                                    "type": "boolean"
+                                },
+                                "missing": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "description": "нужные модели, которых нет на хосте"
+                                },
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "ServiceUsage": {
+                "type": "object",
+                "properties": {
+                    "requests": {
+                        "type": "integer",
+                        "description": "запросов, получивших слот"
+                    },
+                    "rejected": {
+                        "type": "integer",
+                        "description": "отказов очереди (503)"
+                    },
+                    "failed": {
+                        "type": "integer",
+                        "description": "ошибок Ollama, обрывов и отмен"
+                    },
+                    "promptTokens": {
+                        "type": "integer"
+                    },
+                    "outputTokens": {
+                        "type": "integer"
+                    },
+                    "queuedMs": {
+                        "type": "object",
+                        "properties": {
+                            "total": {
+                                "type": "integer"
+                            },
+                            "max": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "durationMs": {
+                        "type": "object",
+                        "properties": {
+                            "total": {
+                                "type": "integer"
+                            },
+                            "max": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                }
+            },
+            "Metrics": {
+                "type": "object",
+                "properties": {
+                    "scheduler": {
+                        "type": "object",
+                        "properties": {
+                            "active": {
+                                "type": "integer"
+                            },
+                            "queued": {
+                                "type": "integer"
+                            },
+                            "capacity": {
+                                "type": "integer",
+                                "description": "слотов на одну модель по всем хостам"
+                            },
+                            "byService": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                        "active": {
+                                            "type": "integer"
+                                        },
+                                        "queued": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                }
+                            },
+                            "byModel": {
+                                "type": "object",
+                                "description": "занятые слоты и очередь по моделям: у каждой модели свои слоты",
+                                "additionalProperties": {
+                                    "type": "object",
+                                    "properties": {
+                                        "active": {
+                                            "type": "integer"
+                                        },
+                                        "queued": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "usage": {
+                        "type": "object",
+                        "properties": {
+                            "startedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            "services": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "$ref": "#/components/schemas/ServiceUsage"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
