@@ -6,16 +6,16 @@
     },
     "services": [
         {
-            "name": "bot",
-            "keyHash": "<npm run key -- bot>",
+            "name": "service-1",
+            "keyHash": "<npm run key -- service-1>",
             "models": ["chat"],
             "maxConcurrent": 1,
             "maxPriority": "interactive",
             "defaultPriority": "background"
         },
         {
-            "name": "rag",
-            "keyHash": "<npm run key -- rag>",
+            "name": "service-2",
+            "keyHash": "<npm run key -- service-2>",
             "models": ["chat", "bge-m3"],
             "maxConcurrent": 2,
             "maxPriority": "interactive",

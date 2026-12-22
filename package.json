@@ -1,8 +1,35 @@
 {
   "name": "llm-hub",
   "version": "1.0.0",
-  "description": "Shared gateway in front of Ollama: per-service keys, priority queue, model residency, usage metrics",
+  "description": "Self-hosted gateway for Ollama: per-service API keys, priority queue, model memory management and usage accounting. Native Ollama and OpenAI-compatible API, zero dependencies",
+  "keywords": [
+    "ollama",
+    "ollama-proxy",
+    "ollama-gateway",
+    "llm-gateway",
+    "llm-proxy",
+    "openai-compatible",
+    "api-gateway",
+    "api-keys",
+    "priority-queue",
+    "concurrency-limit",
+    "self-hosted",
+    "local-llm",
+    "rag",
+    "tailscale",
+    "gpu-sharing",
+    "typescript",
+    "zero-dependencies"
+  ],
   "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eburlak/llm-hub.git"
+  },
+  "homepage": "https://github.com/eburlak/llm-hub#readme",
+  "bugs": {
+    "url": "https://github.com/eburlak/llm-hub/issues"
+  },
   "private": true,
   "type": "module",
   "main": "index.ts",

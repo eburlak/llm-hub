@@ -1111,7 +1111,7 @@
                     "error": {
                         "type": "string",
                         "examples": [
-                            "model qwen3:8b is not allowed for bot"
+                            "model qwen3:8b is not allowed for service-1"
                         ]
                     }
                 }

@@ -7,13 +7,13 @@ without breaking the non-obvious parts.
 
 ## What and why
 
-Several services (a bot, a RAG, anything with an OpenAI SDK) share one Ollama on one machine with
+Several services (anything with an Ollama client or an OpenAI SDK) share one Ollama on one machine with
 one GPU. Directly, this breaks:
 
 | Problem without the hub | What the hub does |
 |---|---|
 | Whoever reaches the Ollama port can use it | a key per service, the config keeps only its sha256 |
-| One first-come Ollama queue: RAG indexing gets ahead of a live chat | its own queue: `interactive` before `background`, a fair share between services |
+| One first-come Ollama queue: batch indexing gets ahead of a live chat | its own queue: `interactive` before `background`, a fair share between services |
 | One service can take all the slots | a limit of concurrent requests per key (`maxConcurrent`) |
 | Clients set `keep_alive`, `num_ctx`, `num_thread` themselves and unload or reload models for each other | only the hub sets these |
 | Nobody knows who used how much | per-service accounting: requests, waiting, time, tokens |
@@ -147,18 +147,15 @@ Measured; the code relies on them:
 - an embedding model does not support `/api/generate`, it is loaded through `/api/embed` with an empty `input`;
 - thinking models (gemma4, qwen3) spend `max_tokens` on reasoning: with a small limit the answer is empty.
 
-## Example clients
+## Clients
 
-The README and `hub.config.example.json` use two services:
+Any client of the native Ollama API or of the OpenAI API works through the hub with a changed base
+URL and a hub key. `hub.config.example.json` has two service templates, `service-1` and
+`service-2`, used in the README examples.
 
-| Service | How it connects | Client variables |
-|---|---|---|
-| `bot` - a bot | native API, `fetch`, priority via `AsyncLocalStorage` | `BOT_OLLAMA_URL`, `BOT_OLLAMA_KEY`, `BOT_OLLAMA_MODEL=chat` |
-| `rag` - a RAG | ollama-js with `Authorization` and `X-Priority` headers | `OLLAMA_HOSTS`, `LLM_HUB_KEY`, `GENERATION_MODEL=chat`, `EMBEDDING_MODEL=bge-m3` |
-
-The bot picks `num_ctx` 16384 or 32768 by prompt length, so the hub's `OLLAMA_CONTEXT_LENGTH` is
-at least 32768. A request with a context larger than the hub's goes to the log with the
-`contextRequested` field.
+Clients may send different `num_ctx`; the hub replaces it, so the hub's `OLLAMA_CONTEXT_LENGTH`
+must cover the longest prompt clients send. A request asking for a larger context goes to the
+log with the `contextRequested` field.
 
 ## Do not
 

@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <style>
+    .sans { font-family: Geist, -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace; }
+    .primary { fill: #f2f2f2; }
+    .secondary { fill: #919199; }
+    .dim { fill: #4a4a52; }
+    .grid { stroke: #2b2b2f; stroke-width: 1; stroke-dasharray: 4 4; }
+    .card { fill: #141416; stroke: #2b2b2f; stroke-width: 1; }
+    .flow { stroke: #5a5a62; stroke-width: 1.5; fill: none; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1 L9 5 L1 9" fill="none" stroke="#919199" stroke-width="1.5"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="640" fill="#0d0d0f"/>
+
+  <line class="grid" x1="64" y1="0" x2="64" y2="640"/>
+  <line class="grid" x1="1216" y1="0" x2="1216" y2="640"/>
+  <line class="grid" x1="0" y1="168" x2="1280" y2="168"/>
+  <line class="grid" x1="0" y1="208" x2="1280" y2="208"/>
+  <line class="grid" x1="0" y1="568" x2="1280" y2="568"/>
+
+  <text x="96" y="92" class="sans primary" font-size="52" font-weight="600" letter-spacing="-1">llm-hub</text>
+  <text x="96" y="128" class="sans secondary" font-size="22">Self-hosted gateway for Ollama: one GPU, many services</text>
+  <circle cx="100" cy="149" r="4" fill="#3ecf8e"/>
+  <text x="112" y="154" class="mono secondary" font-size="14">zero runtime dependencies · native Ollama + OpenAI-compatible API</text>
+
+  <g class="mono" font-size="13" letter-spacing="1">
+    <rect x="964" y="62" width="220" height="34" rx="17" fill="none" stroke="#2b2b2f"/>
+    <text x="1074" y="84" text-anchor="middle" class="secondary">127.0.0.1:11500</text>
+    <rect x="964" y="106" width="220" height="34" rx="17" fill="none" stroke="#2b2b2f"/>
+    <text x="1074" y="128" text-anchor="middle" class="secondary">http://llm-hub:11500</text>
+  </g>
+
+  <text x="96" y="193" class="mono" font-size="14" letter-spacing="2"><tspan class="dim">01</tspan><tspan class="dim" dx="10">/</tspan><tspan class="secondary" dx="10">REQUEST PATH</tspan></text>
+  <g class="mono secondary" font-size="13">
+    <rect x="958" y="183" width="11" height="11" fill="#f2f2f2"/>
+    <text x="977" y="193">interactive</text>
+    <rect x="1078.5" y="183.5" width="10" height="10" fill="none" stroke="#919199"/>
+    <text x="1097" y="193">background</text>
+  </g>
+
+  <g>
+    <rect class="card" x="96" y="240" width="280" height="80" rx="10"/>
+    <text x="116" y="273" class="sans primary" font-size="20">Service 1</text>
+    <text x="116" y="301" class="mono secondary" font-size="13">POST /api/chat · interactive</text>
+    <rect x="344" y="262" width="12" height="12" fill="#f2f2f2"/>
+
+    <rect class="card" x="96" y="336" width="280" height="80" rx="10"/>
+    <text x="116" y="369" class="sans primary" font-size="20">Service 2</text>
+    <text x="116" y="397" class="mono secondary" font-size="13">POST /api/embed · background</text>
+    <rect x="344.5" y="358.5" width="11" height="11" fill="none" stroke="#919199"/>
+
+    <rect class="card" x="96" y="432" width="280" height="80" rx="10"/>
+    <text x="116" y="465" class="sans primary" font-size="20">Service 3</text>
+    <text x="116" y="493" class="mono secondary" font-size="13">POST /v1/chat/completions</text>
+    <rect x="344" y="454" width="12" height="12" fill="#f2f2f2"/>
+  </g>
+
+  <path class="flow" d="M376 280 C 410 280, 410 330, 438 340" marker-end="url(#arrow)"/>
+  <path class="flow" d="M376 376 L 438 376" marker-end="url(#arrow)"/>
+  <path class="flow" d="M376 472 C 410 472, 410 422, 438 412" marker-end="url(#arrow)"/>
+  <path class="flow" d="M848 376 L 910 376" marker-end="url(#arrow)"/>
+
+  <rect x="440" y="232" width="408" height="288" rx="12" fill="#1a1a1d" stroke="#5a5a62"/>
+  <text x="464" y="268" class="sans primary" font-size="22" font-weight="600">llm-hub</text>
+  <text x="824" y="268" text-anchor="end" class="mono dim" font-size="13">:11500</text>
+
+  <g class="mono" font-size="13">
+    <line class="grid" x1="440" y1="284" x2="848" y2="284"/>
+    <text x="464" y="309" class="dim">KEY</text>
+    <text x="552" y="309" class="primary">hub_… → service, allowed models</text>
+
+    <line class="grid" x1="440" y1="330" x2="848" y2="330"/>
+    <text x="464" y="355" class="dim">QUEUE</text>
+    <rect x="552" y="344" width="12" height="12" fill="#f2f2f2"/>
+    <rect x="570" y="344" width="12" height="12" fill="#f2f2f2"/>
+    <rect x="588.5" y="344.5" width="11" height="11" fill="none" stroke="#919199"/>
+    <rect x="606.5" y="344.5" width="11" height="11" fill="none" stroke="#919199"/>
+    <rect x="624.5" y="344.5" width="11" height="11" fill="none" stroke="#919199"/>
+    <text x="650" y="355" class="secondary">interactive first</text>
+
+    <line class="grid" x1="440" y1="376" x2="848" y2="376"/>
+    <text x="464" y="401" class="dim">SLOTS</text>
+    <text x="552" y="401" class="primary">gemma4</text>
+    <rect x="606" y="390" width="12" height="12" fill="#f2f2f2"/>
+    <rect x="624.5" y="390.5" width="11" height="11" fill="none" stroke="#5a5a62"/>
+    <text x="664" y="401" class="primary">bge-m3</text>
+    <rect x="718" y="390" width="12" height="12" fill="#f2f2f2"/>
+    <text x="824" y="401" text-anchor="end" class="secondary">per model</text>
+
+    <line class="grid" x1="440" y1="422" x2="848" y2="422"/>
+    <text x="464" y="447" class="dim">PARAMS</text>
+    <text x="552" y="447" class="primary">num_ctx · keep_alive set by hub</text>
+
+    <line class="grid" x1="440" y1="468" x2="848" y2="468"/>
+    <text x="464" y="493" class="dim">USAGE</text>
+    <text x="552" y="493" class="primary">tokens · wait · time per service</text>
+  </g>
+
+  <rect class="card" x="912" y="288" width="272" height="176" rx="10"/>
+  <text x="932" y="324" class="sans primary" font-size="22" font-weight="600">Ollama</text>
+  <text x="1164" y="324" text-anchor="end" class="mono dim" font-size="13">:11434</text>
+  <line class="grid" x1="912" y1="340" x2="1184" y2="340"/>
+  <g class="mono" font-size="13">
+    <circle cx="936" cy="364" r="4" fill="#3ecf8e"/>
+    <text x="948" y="369" class="primary">gemma4:latest</text>
+    <text x="1164" y="369" text-anchor="end" class="secondary">pinned</text>
+    <circle cx="936" cy="392" r="4" fill="#3ecf8e"/>
+    <text x="948" y="397" class="primary">bge-m3:latest</text>
+    <text x="1164" y="397" text-anchor="end" class="secondary">pinned</text>
+    <text x="932" y="433" class="secondary">kv cache q8_0 · flash attn</text>
+  </g>
+
+  <g class="mono secondary" font-size="14">
+    <text x="96" y="610"><tspan class="primary">/api</tspan> native Ollama</text>
+    <line class="grid" x1="300" y1="568" x2="300" y2="640"/>
+    <text x="332" y="610"><tspan class="primary">/v1</tspan> OpenAI-compatible</text>
+    <line class="grid" x1="580" y1="568" x2="580" y2="640"/>
+    <text x="612" y="610"><tspan class="primary">Tailscale</tspan> private network</text>
+    <text x="1184" y="610" text-anchor="end">github.com/eburlak/llm-hub</text>
+  </g>
+</svg>

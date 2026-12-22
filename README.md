@@ -1,84 +1,125 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="llm-hub: a self-hosted gateway for Ollama with API keys, a priority queue, model memory management and usage accounting" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/eburlak/llm-hub/actions/workflows/ci.yml"><img src="https://github.com/eburlak/llm-hub/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-ISC-blue" alt="License: ISC"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A522.18-339933?logo=node.js&logoColor=white" alt="Node 22.18+">
+  <img src="https://img.shields.io/badge/runtime%20dependencies-0-brightgreen" alt="Zero runtime dependencies">
+  <img src="https://img.shields.io/badge/API-Ollama%20%2B%20OpenAI--compatible-black" alt="Ollama and OpenAI-compatible API">
+</p>
+
+<p align="center">English | <a href="README.ru.md">Русский</a></p>
+
 # llm-hub
 
-English | [Русский](README.ru.md)
+**A self-hosted gateway for [Ollama](https://ollama.com) shared by several apps on one GPU.** Per-service
+API keys, a priority queue where live chat goes before batch jobs, model memory management and
+per-service token accounting. Speaks both the native Ollama API and the OpenAI-compatible API on
+one port, so any OpenAI SDK, LangChain, LibreChat, Open WebUI, Continue, ollama-js or
+ollama-python client works by changing the base URL and the key. Zero runtime dependencies.
 
-A shared gateway in front of Ollama for every service that needs a language model. The hub sits
-between the services and Ollama: it checks the service key, puts the request into a shared
-priority queue, decides which models stay in memory and accounts for who used how much.
+## Features
 
-The hub speaks two APIs:
+- **API keys per service.** The config keeps only sha256 hashes; each key has its own model list,
+  concurrency limit and priority ceiling.
+- **Priority queue.** `interactive` requests go before `background` ones, services get a fair
+  share, one service cannot take every slot. Slots are counted per model, so embeddings do not
+  wait for chat.
+- **Two APIs on one port.** Native Ollama `/api/*` and OpenAI-compatible `/v1/*`, with errors in
+  the format each SDK expects.
+- **No model reloads.** The hub owns `num_ctx`, `keep_alive` and load parameters, so clients
+  cannot make Ollama reload or unload a model for everyone. Pinned models stay in memory.
+- **Model aliases.** Clients ask for `chat`; switching every service to another model is one line.
+- **Less memory, same speed.** Runs its own Ollama with a `q8_0` KV cache and flash attention:
+  -28% memory on llama3.2 with a 32k context.
+- **Usage accounting.** Requests, queue time, duration and tokens per service, a JSON log line
+  per request with a request id, optional request and response bodies for debugging.
+- **Private network access.** Rootless Tailscale: other machines reach the hub at
+  `http://llm-hub:11500`, nothing is exposed to the internet.
+- **Self-contained.** `npm start` starts Ollama, pulls missing models, warms up pinned ones and
+  stops everything together. Moving to another machine is copying one folder.
+- **Interactive API docs** at `/docs` (Scalar) and `/swagger`, OpenAPI 3.1 at `/openapi.json`.
 
-- the native Ollama API (`/api/...`) - for Ollama clients: ollama-js, ollama-python, plain `fetch`;
-- the OpenAI-compatible API (`/v1/...`) - for anything that talks to OpenAI: SDKs in any language,
-  LangChain, LibreChat, Open WebUI, Continue.
+## Quick start
 
-A client only changes the address and passes a hub key.
+Requires Node.js 22.18+ and [Ollama](https://ollama.com/download).
+[Tailscale](https://tailscale.com/download) is optional, for access from other machines.
 
-The hub is self-contained: `npm start` starts Ollama, opens a tunnel for other machines and pulls
-the models it needs. The whole installation is one folder that can be moved to another machine.
+```sh
+git clone https://github.com/eburlak/llm-hub.git
+cd llm-hub
+npm run key -- service-1   # creates hub.config.json and prints the key once
+npm start                  # starts Ollama if needed, pulls models, listens on 127.0.0.1:11500
+```
 
-No runtime dependencies: TypeScript runs directly on Node 22.18+ without a build step.
+Any OpenAI client:
 
-The examples below use two services: `bot`, a bot on the native Ollama API, and `rag`, a
-RAG on ollama-js.
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url='http://127.0.0.1:11500/v1', api_key='hub_...')
+print(client.chat.completions.create(model='chat', messages=[{'role': 'user', 'content': 'Hello'}]).choices[0].message.content)
+```
+
+Or plain curl against the native API:
+
+```sh
+curl -s http://127.0.0.1:11500/api/chat -H "Authorization: Bearer hub_..." -H "X-Priority: interactive" \
+  -d '{"model":"chat","stream":false,"messages":[{"role":"user","content":"Hello"}]}'
+```
+
+## When to use it
+
+| | Ollama alone | Ollama behind nginx or Caddy | llm-hub |
+|---|---|---|---|
+| Access control | none | one shared password or token | a key per service, revocable separately |
+| Live chat during batch indexing | waits behind the batch | waits behind the batch | gets the next free slot before queued batch requests |
+| A client changes `num_ctx` or `keep_alive` | model reloads or unloads for everyone | model reloads or unloads for everyone | ignored, the hub sets them |
+| Who used how much | unknown | request counts from access logs | requests, waiting, time and tokens per service |
+| OpenAI-compatible API | yes | yes | yes, plus key-scoped `/v1/models` |
+
+llm-hub is built for one or a few Ollama machines shared by your own services. If you need many
+cloud providers, budgets, a web UI and a database, a full LLM proxy such as
+[LiteLLM](https://github.com/BerriAI/litellm) fits better.
+
+The examples below use the two service templates from `hub.config.example.json`: `service-1`
+and `service-2`.
 
 ## Contents
 
-1. [Why a hub if there is Ollama](#why-a-hub-if-there-is-ollama)
-2. [How it works](#how-it-works)
-3. [Installation and first start](#installation-and-first-start)
-4. [Connecting services](#connecting-services)
-5. [Keys and services](#keys-and-services)
-6. [Models: aliases, memory, context](#models-aliases-memory-context)
-7. [Saving resources](#saving-resources)
-8. [Queue and priorities](#queue-and-priorities)
-9. [Tunnel](#tunnel)
-10. [Ollama behind the hub](#ollama-behind-the-hub)
-11. [Settings reference](#settings-reference)
-12. [API](#api)
-13. [Observability: readiness, metrics, logs](#observability-readiness-metrics-logs)
-14. [Operations](#operations)
-15. [Moving to another machine](#moving-to-another-machine)
-16. [Troubleshooting](#troubleshooting)
-17. [Security](#security)
-18. [Limitations](#limitations)
-19. [Development](#development)
-
-## Why a hub if there is Ollama
-
-When several services share one Ollama, plain Ollama has five problems.
-
-| Plain Ollama problem | What the hub does |
-|---|---|
-| No authorization: whoever reaches the port can use it | a key per service, the config keeps only its sha256 |
-| One first-come queue: batch indexing gets ahead of a live chat | its own queue: `interactive` before `background`, a fair share between services |
-| One service can take all the slots | a limit of concurrent requests per key |
-| A client sets `keep_alive` itself and can unload a model someone else uses | only the hub sets `keep_alive`, pinned models are never unloaded |
-| Nobody knows who used how much | per-service accounting: requests, waiting, time, tokens |
-
-The hub also gives:
-
-- model aliases: the model is changed in one place, without touching clients;
-- memory and time savings without losing speed (see [Saving resources](#saving-resources));
-- closed dangerous endpoints: `pull`, `delete` and others.
+1. [How it works](#how-it-works)
+2. [Installation and first start](#installation-and-first-start)
+3. [Connecting services](#connecting-services)
+4. [Keys and services](#keys-and-services)
+5. [Models: aliases, memory, context](#models-aliases-memory-context)
+6. [Saving resources](#saving-resources)
+7. [Queue and priorities](#queue-and-priorities)
+8. [Tunnel](#tunnel)
+9. [Ollama behind the hub](#ollama-behind-the-hub)
+10. [Settings reference](#settings-reference)
+11. [API](#api)
+12. [Observability: readiness, metrics, logs](#observability-readiness-metrics-logs)
+13. [Operations](#operations)
+14. [Moving to another machine](#moving-to-another-machine)
+15. [Troubleshooting](#troubleshooting)
+16. [Security](#security)
+17. [Limitations](#limitations)
+18. [Development](#development)
 
 ## How it works
 
-```
- hub machine                                         other machines in Tailscale
-┌──────────────────────────────────────────────┐    ┌───────────────────────┐
-│  bot ──┐                                     │    │  RAG server            │
-│        │ http://127.0.0.1:11500              │    │  http://llm-hub:11500  │
-│        ▼                                     │    └───────────┬───────────┘
-│  ┌───────────┐   127.0.0.1:11434   ┌───────┐ │                │
-│  │  llm-hub  │ ──────────────────► │Ollama │ │                │
-│  └───────────┘                     └───────┘ │                │
-│        ▲                                     │                │
-│        │ tcp://127.0.0.1:11500               │                │
-│  ┌───────────┐  private Tailscale network    │                │
-│  │ tailscaled│ ◄─────────────────────────────┼────────────────┘
-│  └───────────┘                               │
-└──────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph hub_machine [hub machine]
+        s1[service 1] -->|"127.0.0.1:11500"| hub[llm-hub]
+        tailscaled[tailscaled] -->|"tcp 127.0.0.1:11500"| hub
+        hub -->|"127.0.0.1:11434"| ollama[Ollama]
+    end
+    subgraph tailnet [other machines in Tailscale]
+        s2[service 2] -->|"http://llm-hub:11500"| tailscaled
+    end
 ```
 
 - The hub listens only on `127.0.0.1`.
@@ -114,22 +155,23 @@ Tailscale.app application is neither needed nor in the way: the hub starts its o
 ### First start
 
 ```sh
+git clone https://github.com/eburlak/llm-hub.git
 cd llm-hub
-npm run key -- bot
-npm run key -- rag
+npm run key -- service-1
+npm run key -- service-2
 npm start
 ```
 
-**`npm run key -- bot`**:
+**`npm run key -- service-1`**:
 
-- creates `hub.config.json` from `hub.config.example.json` (models and the `bot` and `rag` service templates);
+- creates `hub.config.json` from `hub.config.example.json` (models and the `service-1` and `service-2` service templates);
 - adds the service with the hash of a new key;
 - prints the key:
 
 ```
-Created /Users/.../llm-hub/hub.config.json: added bot.
+Created /Users/.../llm-hub/hub.config.json: added service-1.
 
-Key for bot. The hub keeps only its hash, so copy it now:
+Key for service-1. The hub keeps only its hash, so copy it now:
 
 hub_Xr2...q8
 ```
@@ -141,7 +183,7 @@ it - issue a new one with the same command.
 
 ```
 [hub] started Ollama at http://127.0.0.1:11434
-[hub] listening on http://127.0.0.1:11500, Ollama: http://127.0.0.1:11434, services: bot, rag
+[hub] listening on http://127.0.0.1:11500, Ollama: http://127.0.0.1:11434, services: service-1, service-2
 [hub] connecting to Tailscale; on the first start open the link below to sign in
 
 To authenticate, visit:
@@ -179,41 +221,25 @@ curl -s -H "Authorization: Bearer hub_..." -H "X-Priority: interactive" \
 
 ## Connecting services
 
-### A bot on the native API
+### Any service
 
-In the bot's `.env`:
-
-```
-BOT_OLLAMA_URL=http://127.0.0.1:11500     # from another machine - http://llm-hub:11500
-BOT_OLLAMA_KEY=hub_...                    # npm run key -- bot
-BOT_OLLAMA_MODEL=chat
-```
-
-Then restart the bot: `.env` is read at start.
-
-- Chat and actions from the UI go with `X-Priority: interactive`, batch jobs with `background`.
-- The bot picks the model via the hub's `/api/tags` and `/api/show`: it needs a model with tool support.
-  The `chat` alias passes this check because the hub returns the real model's data for it.
-- The `bot` key in the example allows only `chat`, its `maxConcurrent` is 1.
-
-### RAG
-
-In the RAG's `.env`:
+Give each service its own key and the hub address, for example in its `.env`:
 
 ```
-OLLAMA_HOSTS=http://llm-hub:11500            # on the same machine - http://127.0.0.1:11500
-LLM_HUB_KEY=hub_...                          # npm run key -- rag
-GENERATION_MODEL=chat                        # or an exact name, e.g. gemma3:4b
-EMBEDDING_MODEL=bge-m3                       # exact name only
-OLLAMA_MAX_CONCURRENT=2                      # no more than maxConcurrent of the rag key
+LLM_HUB_URL=http://127.0.0.1:11500     # from another machine - http://llm-hub:11500
+LLM_HUB_KEY=hub_...                    # npm run key -- service-1
 ```
 
-- User questions go with `interactive`, indexing with `background`.
-- At start the RAG checks that the models exist and compares the embedding model digest.
-  A model the key may not use looks to the RAG like one that is not pulled.
-- The RAG's `OLLAMA_KEEP_ALIVE` has no effect behind the hub.
-- If `OLLAMA_MAX_CONCURRENT` is above the key's `maxConcurrent`, extra RAG requests wait in the hub queue.
-  This is not an error, but it is simpler to keep the two equal.
+- Requests where a person waits for the answer go with `X-Priority: interactive`; batch jobs and
+  indexing go with `background`.
+- Clients that pick a model via `/api/tags` and `/api/show` get the real model's data for an alias,
+  including capabilities such as tool support, so `chat` passes their checks.
+- Embeddings take an exact model name: aliases are rejected.
+- `keep_alive` and `num_ctx` sent by the client have no effect: the hub sets them.
+- A model the key may not use is absent from `/api/tags` and `/v1/models`, so to the client it
+  looks like a model that is not pulled.
+- Keep the client's own concurrency no higher than the key's `maxConcurrent`: extra requests are
+  not an error, they just wait in the hub queue.
 
 ### OpenAI clients
 
@@ -279,7 +305,7 @@ A service is an entry in `services` of `hub.config.json`:
 
 ```json
 {
-    "name": "bot",
+    "name": "service-1",
     "keyHash": "0bbd5195...6f78",
     "models": ["chat"],
     "maxConcurrent": 1,
@@ -359,14 +385,14 @@ be no less than the number of pinned models.
 
 - **Why the hub sets the context.** Ollama loads a model for a specific `num_ctx`. A request with
   another `num_ctx` makes it unload the model and load it again: seconds of downtime for gemma4,
-  on every change. If the bot sends 8192, the RAG 32768 and a `/v1` client no `num_ctx` at all,
+  on every change. If one service sends 8192, another 32768 and a `/v1` client no `num_ctx` at all,
   the model reloads on almost every request.
 - **What the hub does.** It puts the same context into every model request through `/api`,
   whatever the client sent. By default it is `OLLAMA_CONTEXT_LENGTH`, the same one Ollama gives
   `/v1` requests. If `OLLAMA_CONTEXT_LENGTH` is not set, the hub removes `num_ctx` from the request
   and Ollama picks the context, also the same for everyone.
-- **How much.** No less than the largest client request: the example bot asks for up to 32768
-  tokens. If a client asks for more than the hub has, the prompt gets truncated. The hub marks
+- **How much.** No less than the largest client request: clients with long prompts may ask
+  for 32768 tokens. If a client asks for more than the hub has, the prompt gets truncated. The hub marks
   such requests in the log with the `contextRequested` field - a sign the context should go up.
 - **Memory.** The KV cache is reserved per slot, so a larger context means more memory even for
   short requests. How much more depends on the model: for gemma4 with a compressed cache, 32768
@@ -398,7 +424,7 @@ and 16 GB.
 | One context per model | the hub puts the same `num_ctx` into every request | no model reloads on `num_ctx` changes: up to 0.8 s on llama3.2 and seconds on gemma4 per change before, 0 now |
 | Load parameters belong to the hub | `num_thread`, `num_gpu`, `num_batch`, `use_mmap` and similar are removed from the client's `options` | a client cannot reload the model for everyone by sending `num_thread: 4` |
 | Warm-up | pinned models are loaded at start with the context requests will get | the first request does not wait for loading (about 2.6 s for gemma4) |
-| Slots per model | chat and embeddings use separate queues | RAG indexing does not delay chat; embeddings take 70-80 ms while chat is busy |
+| Slots per model | chat and embeddings use separate queues | embedding batches do not delay chat; embeddings take 70-80 ms while chat is busy |
 | `keep_alive` belongs to the hub | non-pinned models are unloaded after `HUB_KEEP_ALIVE` idle | memory is not held by models nobody uses |
 
 The hub itself is one Node process without dependencies; it does not buffer model responses but
@@ -428,7 +454,7 @@ Each model on each host has `HUB_SLOTS_PER_HOST` slots - concurrent requests to 
 the same way: `OLLAMA_NUM_PARALLEL` applies to each model separately. The number must match
 `OLLAMA_NUM_PARALLEL` of that Ollama.
 
-So different models do not wait for each other: while chat holds the gemma4 slots, RAG
+So different models do not wait for each other: while chat holds the gemma4 slots,
 embeddings go through their own bge-m3 slots.
 
 - If the hub has more slots than Ollama has parallel requests, the extra requests queue inside
@@ -752,13 +778,13 @@ curl -s -H "Authorization: Bearer hub_..." localhost:11500/metrics
 {
     "scheduler": {
         "active": 1, "queued": 0, "capacity": 1,
-        "byService": { "rag": { "active": 1, "queued": 0 } },
+        "byService": { "service-2": { "active": 1, "queued": 0 } },
         "byModel": { "bge-m3:latest": { "active": 1, "queued": 0 } }
     },
     "usage": {
         "startedAt": "2026-12-21T11:39:13.115Z",
         "services": {
-            "rag": {
+            "service-2": {
                 "requests": 42, "rejected": 0, "failed": 1,
                 "promptTokens": 18230, "outputTokens": 5120,
                 "queuedMs": { "total": 3100, "max": 900 },
@@ -793,7 +819,7 @@ The request JSON lines are also written to the day file `logs/<date>.jsonl` (the
 `HUB_LOG_DIR=none` - stdout only.
 
 ```json
-{"at":"2026-12-21T11:39:21.566Z","requestId":"5f0c2a9e-3b1d-4c6e-9a8f-1d2e3f4a5b6c","service":"bot","endpoint":"chat","model":"gemma4:latest","priority":"interactive","host":"http://127.0.0.1:11434","status":200,"queuedMs":0,"durationMs":2704,"promptTokens":11,"outputTokens":2}
+{"at":"2026-12-21T11:39:21.566Z","requestId":"5f0c2a9e-3b1d-4c6e-9a8f-1d2e3f4a5b6c","service":"service-1","endpoint":"chat","model":"gemma4:latest","priority":"interactive","host":"http://127.0.0.1:11434","status":200,"queuedMs":0,"durationMs":2704,"promptTokens":11,"outputTokens":2}
 ```
 
 `status` - Ollama's response code, `cancelled` - the client left, `0` - Ollama did not answer.
@@ -806,7 +832,7 @@ the hub: Ollama truncated such a prompt. Frequent entries with it mean `OLLAMA_C
 should go up.
 
 Request and response texts are not logged by default. To investigate a strange model answer,
-turn them on for the services you need: `HUB_LOG_BODIES=bot` (comma separated, `*` - all).
+turn them on for the services you need: `HUB_LOG_BODIES=service-1` (comma separated, `*` - all).
 Then every model request gets a file `logs/bodies/<date>/<time>-<service>-<requestId>.json`: the
 body sent to Ollama (already with the hub's model, `keep_alive` and context) and Ollama's response
 as is, for a stream - all chunks in a row. Embeddings are not written: the response is just
@@ -1009,7 +1035,7 @@ src/tunnel.ts          rootless tailscaled and tailscale serve
 src/childProcess.ts    child processes restarted after a crash
 scripts/createKey.ts   a service key and its hash written to hub.config.json
 deploy/                autostart on a Mac (launchd)
-hub.config.example.json  models and the bot and rag service templates
+hub.config.example.json  models and the service-1 and service-2 service templates
 .env.example           all variables with explanations
 openapi.json           OpenAPI 3.1 specification, /docs and /swagger are built from it
 ```
