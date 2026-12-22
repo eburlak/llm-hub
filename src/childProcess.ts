@@ -43,7 +43,7 @@ export function startManagedProcess({ name, command, args, env = process.env, re
     let restartTimer: NodeJS.Timeout | undefined;
 
     function launch(): void {
-        child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(command, args, { env, stdio: isQuiet ? 'ignore' : ['ignore', 'pipe', 'pipe'] });
         if (!isQuiet) {
             pipeLines(child.stdout, `[${name}]`);
             pipeLines(child.stderr, `[${name}]`);
